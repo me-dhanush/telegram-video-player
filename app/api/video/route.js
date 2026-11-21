@@ -402,6 +402,7 @@ export async function GET(request) {
         "Content-Range": `bytes ${browserStart}-${actualEnd}/${fileSize}`,
 
         "Accept-Ranges": "bytes",
+        "X-Video-Size": String(fileSize),
 
         "Cache-Control": "private, max-age=3600",
         "X-Video-Request-Id": requestId,

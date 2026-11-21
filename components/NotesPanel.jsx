@@ -1,6 +1,38 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Streamdown } from "streamdown";
+import { createMathPlugin } from "@streamdown/math";
+import remarkBreaks from "remark-breaks";
+
+const noteMath = createMathPlugin({ singleDollarTextMath: true });
+
+function prepareNoteMarkdown(text) {
+  const markdown = String(text ?? "")
+    .replace(/\\\\\(/g, "\\(")
+    .replace(/\\\\\)/g, "\\)")
+    .replace(/\\\\\[/g, "\\[")
+    .replace(/\\\\\]/g, "\\]")
+    .replace(/\\\(([\s\S]*?)\\\)/g, (_match, expression) => `$${expression}$`)
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_match, expression) => `$$${expression}$$`);
+
+  let titleFormatted = false;
+  return markdown.split("\n").map((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return line;
+
+    if (!titleFormatted && !/^#{1,6}\s/.test(trimmed) && !/^\d+[.)]\s/.test(trimmed)) {
+      titleFormatted = true;
+      return `### ${trimmed}`;
+    }
+
+    titleFormatted = true;
+    if (/^(symbol meaning|first calculate:|answer:|condition:)$/i.test(trimmed)) {
+      return `**${trimmed}**`;
+    }
+    return line;
+  }).join("\n");
+}
 
 function formatTime(seconds) {
   seconds = Math.max(0, Math.floor(seconds));
@@ -688,8 +720,15 @@ export default function NotesPanel({
                       </div>
 
                       {/* NOTE TEXT */}
-                      <div className="text-[15px] leading-[23px] text-[#c9cbd1] whitespace-pre-wrap break-words">
-                        {note.text}
+                      <div className="note-markdown text-[15px] leading-[23px] text-[#c9cbd1] break-words">
+                        <Streamdown
+                          className="note-streamdown"
+                          mode="static"
+                          plugins={{ math: noteMath }}
+                          remarkPlugins={[remarkBreaks]}
+                        >
+                          {prepareNoteMarkdown(note.text)}
+                        </Streamdown>
                       </div>
                     </>
                   )}

@@ -10,7 +10,7 @@ import { NeutralVideoSkin, Video, VideoPlayer } from "@videojs/react/video";
 import { useEffect, useMemo, useRef, useState } from "react";
 import NotesPanel from "./NotesPanel";
 
-function VideoJsPlayerContent({ source, messageId, telegramChatId, local = false }) {
+function VideoJsPlayerContent({ source, messageId, telegramChatId, local = false, notesLocal = local, onChooseLocalVideo, onDownload, onPlayDownloaded, downloadState, hasDownloaded }) {
   const media = useMedia();
   const currentTime = usePlayer((state) => state.currentTime);
   const controlsVisible = usePlayer((state) => state.controlsVisible);
@@ -207,25 +207,6 @@ function VideoJsPlayerContent({ source, messageId, telegramChatId, local = false
           <div
             className={`videojs-test-player-actions ${controlsVisible ? "is-visible" : ""}`}
           >
-            <a
-              href="/"
-              className="videojs-library-icon-button"
-              aria-label="Back to library"
-              title="Back to library"
-            >
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M19 12H5" />
-                <path d="m12 19-7-7 7-7" />
-              </svg>
-            </a>
             <button
               type="button"
                 className="videojs-notes-icon-button"
@@ -249,6 +230,15 @@ function VideoJsPlayerContent({ source, messageId, telegramChatId, local = false
                   <path d="m15 14 4-4 3 3-4 4-4 1z" />
                 </svg>
             </button>
+            {!local && (
+              <>
+                <button type="button" className="videojs-local-video-button" title="Download video" onClick={onDownload} disabled={downloadState === "downloading"}>
+                  {downloadState === "downloading" ? "Downloading…" : downloadState === "error" ? "Retry download" : "Download"}
+                </button>
+                {hasDownloaded && <button type="button" className="videojs-local-video-button" onClick={onPlayDownloaded}>Play downloaded</button>}
+                <button type="button" className="videojs-local-video-button" title="Play a video from this device" onClick={onChooseLocalVideo}>Play local video</button>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -259,7 +249,7 @@ function VideoJsPlayerContent({ source, messageId, telegramChatId, local = false
           currentTime={currentTime ?? 0}
           messageId={messageId}
           telegramChatId={telegramChatId}
-          local={local}
+          local={notesLocal}
           onClose={() => setNotesVisible(false)}
         />
       )}
@@ -284,6 +274,23 @@ export default function VideoJsTestPlayer({
   const [videoTitle, setVideoTitle] = useState(titleProp || "Loading video...");
   const [localSource, setLocalSource] = useState("");
   const [localTitle, setLocalTitle] = useState("");
+  const [fallbackSource, setFallbackSource] = useState("");
+  const [fallbackTitle, setFallbackTitle] = useState("");
+  const [downloadedSource, setDownloadedSource] = useState("");
+  const [downloadedTitle, setDownloadedTitle] = useState("");
+  const [playingDownloaded, setPlayingDownloaded] = useState(false);
+  const [downloadState, setDownloadState] = useState("idle");
+  const [downloadProgress, setDownloadProgress] = useState(0);
+  const fileInputRef = useRef(null);
+  const downloadControllerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (fallbackSource.startsWith("blob:")) URL.revokeObjectURL(fallbackSource);
+  }, [fallbackSource]);
+
+  useEffect(() => () => {
+    if (downloadedSource.startsWith("blob:")) URL.revokeObjectURL(downloadedSource);
+  }, [downloadedSource]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -317,7 +324,56 @@ export default function VideoJsTestPlayer({
     });
     return `/api/video?${params.toString()}`;
   }, [messageId, telegramChatId]);
-  const source = local ? localSource : telegramSource;
+  const source = local ? localSource : (fallbackSource || (playingDownloaded ? downloadedSource : telegramSource));
+  const playingLocalFile = local || Boolean(fallbackSource) || playingDownloaded;
+
+  async function downloadVideo() {
+    if (downloadState === "downloading") return;
+    const controller = new AbortController();
+    downloadControllerRef.current = controller;
+    setDownloadState("downloading");
+    setDownloadProgress(0);
+    try {
+      const firstResponse = await fetch(telegramSource, { headers: { Range: "bytes=0-1048575" }, signal: controller.signal });
+      const size = Number(firstResponse.headers.get("x-video-size"));
+      if (firstResponse.status !== 206 || !Number.isSafeInteger(size) || size <= 0) throw new Error("Could not determine video size");
+      const chunks = [];
+      const firstChunk = await firstResponse.arrayBuffer();
+      chunks.push(firstChunk);
+      setDownloadProgress(Math.min(100, Math.round((firstChunk.byteLength / size) * 100)));
+      for (let start = firstChunk.byteLength; start < size; start += 1024 * 1024) {
+        const end = Math.min(start + 1024 * 1024, size) - 1;
+        const response = await fetch(telegramSource, { headers: { Range: `bytes=${start}-${end}` }, signal: controller.signal });
+        if (response.status !== 206) throw new Error(`Download failed (${response.status})`);
+        const chunk = await response.arrayBuffer();
+        chunks.push(chunk);
+        setDownloadProgress(Math.min(100, Math.round(((start + chunk.byteLength) / size) * 100)));
+      }
+      const blob = new Blob(chunks, { type: "video/mp4" });
+      const objectUrl = URL.createObjectURL(blob);
+      setDownloadedSource((previous) => {
+        if (previous.startsWith("blob:")) URL.revokeObjectURL(previous);
+        return objectUrl;
+      });
+      const filename = `${(urlTitle || `video-${messageId}`).replace(/[\\/:*?"<>|]/g, "_")}.mp4`;
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setDownloadedTitle(filename);
+      setDownloadState("complete");
+    } catch (error) {
+      if (error.name === "AbortError") setDownloadState("idle");
+      else {
+        console.error("Video download failed:", error);
+        setDownloadState("error");
+      }
+    } finally {
+      downloadControllerRef.current = null;
+    }
+  }
 
   useEffect(() => {
     if (!local || !localSource) return;
@@ -341,15 +397,35 @@ export default function VideoJsTestPlayer({
           prop or add it to the URL.
         </p>
       ) : (
-        <VideoPlayer title={local ? localTitle : videoTitle}>
+        <VideoPlayer title={playingLocalFile ? (localTitle || fallbackTitle || downloadedTitle) : videoTitle}>
           <VideoJsPlayerContent
             source={source}
             messageId={messageId}
             telegramChatId={telegramChatId}
-            local={local}
+            local={playingLocalFile}
+            notesLocal={local}
+            onChooseLocalVideo={() => fileInputRef.current?.click()}
+            onDownload={downloadVideo}
+            onPlayDownloaded={() => setPlayingDownloaded(true)}
+            downloadState={downloadState}
+            hasDownloaded={Boolean(downloadedSource)}
           />
         </VideoPlayer>
       )}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="video/*,.mkv,.avi,.mov,.webm,.mp4"
+        className="videojs-local-video-input"
+        aria-label="Choose a local video"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (!file) return;
+          setFallbackSource(URL.createObjectURL(file));
+          setFallbackTitle(file.name);
+        }}
+      />
+      {downloadState === "downloading" && <div className="videojs-download-progress" role="status">Downloading video: {downloadProgress}% <button type="button" onClick={() => downloadControllerRef.current?.abort()}>Cancel</button></div>}
 
     </main>
   );

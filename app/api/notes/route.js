@@ -6,8 +6,19 @@ export async function POST(request) {
     const body = await request.json();
 
     const { telegramChatId, messageId, time, text } = body;
+    const normalizedChatId = String(telegramChatId ?? "");
+    const normalizedMessageId = Number(messageId);
+    const normalizedTime = Number(time);
 
-    if (!telegramChatId || !messageId || time === undefined || !text) {
+    if (
+      !normalizedChatId ||
+      !Number.isSafeInteger(normalizedMessageId) ||
+      normalizedMessageId <= 0 ||
+      !Number.isFinite(normalizedTime) ||
+      normalizedTime < 0 ||
+      typeof text !== "string" ||
+      !text.trim()
+    ) {
       return NextResponse.json(
         {
           success: false,
@@ -17,13 +28,21 @@ export async function POST(request) {
       );
     }
 
-    const video = await prisma.video.findUnique({
+    // Videos are streamed directly from Telegram and may never have been
+    // included in the background database sync. Create the lightweight
+    // relation row on demand so notes can still reference that Telegram video.
+    const video = await prisma.video.upsert({
       where: {
         telegramChatId_messageId: {
-          telegramChatId,
-          messageId: Number(messageId),
+          telegramChatId: normalizedChatId,
+          messageId: normalizedMessageId,
         },
       },
+      create: {
+        telegramChatId: normalizedChatId,
+        messageId: normalizedMessageId,
+      },
+      update: {},
     });
 
     if (!video) {
@@ -38,8 +57,8 @@ export async function POST(request) {
 
     const note = await prisma.note.create({
       data: {
-        time: Number(time),
-        text,
+        time: normalizedTime,
+        text: text.trim(),
         videoId: video.id,
       },
     });
@@ -80,13 +99,18 @@ export async function GET(request) {
       );
     }
 
-    const video = await prisma.video.findUnique({
+    const video = await prisma.video.upsert({
       where: {
         telegramChatId_messageId: {
-          telegramChatId,
+          telegramChatId: String(telegramChatId),
           messageId: Number(messageId),
         },
       },
+      create: {
+        telegramChatId: String(telegramChatId),
+        messageId: Number(messageId),
+      },
+      update: {},
       include: {
         notes: {
           orderBy: {

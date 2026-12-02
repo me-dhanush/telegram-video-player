@@ -22,6 +22,8 @@ npm install
 npm run dev
 ```
 
+On Windows, you can instead double-click `Start App.bat`. It starts the development server and opens the player in an app-style Edge or Chrome window once it is ready. Keep the server window open while using the app; close it to stop the server. Create a desktop shortcut to `Start App.bat` for one-click launching.
+
 Run exactly one app instance for a given `SESSION`. The app and `rename-videos`
 script now take a per-session lock on the current machine and refuse to connect
 if another local process already owns that session. If you run this app on a

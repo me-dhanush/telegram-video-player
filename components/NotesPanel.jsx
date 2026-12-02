@@ -95,6 +95,10 @@ export default function NotesPanel({
   const editTextRef = useRef(null);
   const noteTextRef = useRef(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [savingNewNote, setSavingNewNote] = useState(false);
+  const savingNewNoteRef = useRef(false);
+  const [savingQuestion, setSavingQuestion] = useState(false);
+  const savingQuestionRef = useRef(false);
   const [availableVideos, setAvailableVideos] = useState([]);
   const [targetVideo, setTargetVideo] = useState("");
   const [targetGroup, setTargetGroup] = useState("");
@@ -247,7 +251,57 @@ export default function NotesPanel({
     setEditorOpen(true);
   }
 
+  async function addQuestionAtCurrentTime() {
+    if (savingQuestionRef.current || savingNewNoteRef.current) return;
+    savingQuestionRef.current = true;
+    setSavingQuestion(true);
+
+    const questionNumbers = notes
+      .map((note) => String(note.text ?? "").trim().match(/^(?:Question:\s*|Q)(\d+)$/i))
+      .filter(Boolean)
+      .map((match) => Number(match[1]));
+    const questionText = `Question: ${Math.max(0, ...questionNumbers) + 1}`;
+    const currentVideoTime = Math.floor(videoRef.current?.currentTime || 0);
+    const noteTime = currentVideoTime;
+
+    try {
+      if (local) {
+        const note = {
+          id: crypto.randomUUID(),
+          time: noteTime,
+          text: questionText,
+          createdAt: new Date().toISOString(),
+        };
+        const updated = [...notes, note].sort((a, b) => a.time - b.time);
+        window.localStorage.setItem(localStorageKey, JSON.stringify(updated));
+        setNotes(updated);
+        return;
+      }
+
+      const response = await fetch("/api/notes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ telegramChatId, messageId, time: noteTime, text: questionText }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || "Could not save question marker");
+      }
+      setNotes((currentNotes) =>
+        [...currentNotes, data.note].sort((a, b) => a.time - b.time),
+      );
+    } catch (error) {
+      console.error("[Notes] Could not save question marker", error);
+      alert("Could not save question marker.");
+    } finally {
+      savingQuestionRef.current = false;
+      setSavingQuestion(false);
+    }
+  }
+
   async function saveNewNote() {
+    if (savingNewNoteRef.current || savingQuestionRef.current) return;
+
     const parsedTimestamp = parseTimestamp(timestamp);
 
     if (parsedTimestamp === null) {
@@ -261,6 +315,9 @@ export default function NotesPanel({
       alert("Please enter a note.");
       return;
     }
+
+    savingNewNoteRef.current = true;
+    setSavingNewNote(true);
 
     try {
       if (local) {
@@ -302,6 +359,9 @@ export default function NotesPanel({
     } catch (error) {
       console.error("[Notes] Could not save note", error);
       alert("Could not save note.");
+    } finally {
+      savingNewNoteRef.current = false;
+      setSavingNewNote(false);
     }
   }
 
@@ -568,6 +628,15 @@ export default function NotesPanel({
             <div className="text-[12px] text-white/30 mt-1">
               Add a timestamp while watching.
             </div>
+            <button
+              type="button"
+              onClick={addQuestionAtCurrentTime}
+              disabled={savingQuestion || savingNewNote}
+              title="Save the next question at the current timestamp"
+              className="mt-5 w-full min-h-[80px] px-2 py-3 rounded-lg bg-[#19232d] border-2 border-dashed border-[#229ed9]/50 text-left text-[17px] font-semibold text-white hover:bg-[#25262e] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {savingQuestion || savingNewNote ? "Saving…" : "+ Question"}
+            </button>
           </div>
         ) : (
           <div className="px-2 py-3">
@@ -735,6 +804,15 @@ export default function NotesPanel({
                 </div>
               </div>
             ))}
+            <button
+              type="button"
+              onClick={addQuestionAtCurrentTime}
+              disabled={savingQuestion || savingNewNote}
+              title="Save the next question at the current timestamp"
+              className="mt-2 w-full min-h-[80px] px-2 py-3 rounded-lg bg-[#19232d] border-2 border-dashed border-[#229ed9]/50 text-left text-[17px] font-semibold text-white hover:bg-[#25262e] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {savingQuestion || savingNewNote ? "Saving…" : "+ Question"}
+            </button>
           </div>
         )}
       </div>
@@ -765,9 +843,10 @@ export default function NotesPanel({
           <button
             type="button"
             onClick={saveNewNote}
-            className="flex-1 px-4 py-2.5 rounded-lg bg-[#229ed9] text-white text-sm font-semibold hover:bg-[#2aa8e4] transition"
+            disabled={savingNewNote || savingQuestion}
+            className="flex-1 px-4 py-2.5 rounded-lg bg-[#229ed9] text-white text-sm font-semibold hover:bg-[#2aa8e4] transition disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            Save
+            {savingNewNote ? "Saving…" : "Save"}
           </button>
 
           <button
@@ -804,8 +883,9 @@ export default function NotesPanel({
           <button
             type="button"
             onClick={addNoteAtCurrentTime}
+            disabled={savingNewNote || savingQuestion}
             title="Add note at current timestamp"
-            className="flex-1 h-9 rounded-md bg-[#229ed9] hover:bg-[#1d8fc5] text-white text-xs font-medium transition-colors flex items-center justify-center gap-1.5"
+            className="flex-1 h-9 rounded-md bg-[#229ed9] hover:bg-[#1d8fc5] text-white text-xs font-medium transition-colors flex items-center justify-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed"
           >
             <svg
               className="size-4"
